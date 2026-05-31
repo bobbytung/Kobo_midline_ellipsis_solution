@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EPUB 省略號替換工具</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #f5f4f1;
+      --surface:  #ffffff;
+      --border:   rgba(0,0,0,0.12);
+      --border-md:rgba(0,0,0,0.22);
+      --text:     #1a1917;
+      --muted:    #6b6860;
+      --hint:     #9b9890;
+      --accent:   #1a1917;
+      --success-bg: #eef7ec;
+      --success-fg: #2d7a27;
+      --danger-bg:  #fdf0ef;
+      --danger-fg:  #c0392b;
+      --danger-bd:  rgba(192,57,43,0.25);
+      --mono: 'SF Mono', 'Fira Code', 'Fira Mono', 'Cascadia Code', Consolas, monospace;
+      --radius: 10px;
+      --radius-sm: 6px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg:       #111110;
+        --surface:  #1c1b19;
+        --border:   rgba(255,255,255,0.10);
+        --border-md:rgba(255,255,255,0.20);
+        --text:     #f0ede8;
+        --muted:    #8a877f;
+        --hint:     #5a5750;
+        --success-bg: #142213;
+        --success-fg: #5dbf55;
+        --danger-bg:  #1f1110;
+        --danger-fg:  #e07070;
+        --danger-bd:  rgba(224,112,112,0.25);
+      }
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 48px 20px 80px;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: 600px;
+    }
+
+    /* ── Header ── */
+    header {
+      text-align: center;
+      margin-bottom: 40px;
+    }
+
+    .char-hero {
+      display: inline-flex;
+      align-items: center;
+      gap: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 28px;
+      margin-bottom: 20px;
+    }
+
+    .char-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .char-sym {
+      font-family: var(--mono);
+      font-size: 32px;
+      line-height: 1;
+      color: var(--text);
+    }
+
+    .char-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--hint);
+      letter-spacing: 0.04em;
+    }
+
+    .char-arrow {
+      font-size: 20px;
+      color: var(--hint);
+    }
+
+    h1 {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* ── Card shell ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    /* ── Drop zone ── */
+    .drop-zone {
+      padding: 48px 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: background 0.15s;
+      border-radius: var(--radius);
+    }
+
+    .drop-zone:hover,
+    .drop-zone.over {
+      background: var(--bg);
+    }
+
+    .drop-icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 16px;
+      color: var(--muted);
+    }
+
+    .drop-title {
+      font-size: 16px;
+      font-weight: 500;
+      margin-bottom: 6px;
+    }
+
+    .drop-hint {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .drop-hint span {
+      display: block;
+      margin-top: 4px;
+      color: var(--hint);
+      font-size: 12px;
+    }
+
+    #file-input { display: none; }
+
+    /* ── Error ── */
+    .err-bar {
+      margin: 12px 16px;
+      padding: 10px 14px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-bd);
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      color: var(--danger-fg);
+      display: none;
+    }
+
+    /* ── Loading ── */
+    .loading {
+      padding: 56px 32px;
+      text-align: center;
+    }
+
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 2.5px solid var(--border);
+      border-top-color: var(--muted);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+      margin: 0 auto 16px;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading p {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* ── Stats ── */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stat {
+      padding: 20px 16px;
+      text-align: center;
+      border-right: 1px solid var(--border);
+    }
+
+    .stat:last-child { border-right: none; }
+
+    .stat-val {
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 500;
+      line-height: 1;
+      margin-bottom: 5px;
+      color: var(--text);
+    }
+
+    .stat-lbl {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* ── File list ── */
+    .file-list {
+      max-height: 260px;
+      overflow-y: auto;
+    }
+
+    .file-list::-webkit-scrollbar { width: 5px; }
+    .file-list::-webkit-scrollbar-track { background: transparent; }
+    .file-list::-webkit-scrollbar-thumb { background: var(--border-md); border-radius: 3px; }
+
+    .file-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 20px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      transition: background 0.1s;
+    }
+
+    .file-row:last-child { border-bottom: none; }
+    .file-row:hover { background: var(--bg); }
+
+    .file-path {
+      font-family: var(--mono);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+      color: var(--text);
+    }
+
+    .file-count {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: var(--success-bg);
+      color: var(--success-fg);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .empty-msg {
+      padding: 28px 20px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--hint);
+    }
+
+    /* ── Actions ── */
+    .actions {
+      display: flex;
+      gap: 10px;
+      padding: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 18px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-md);
+      background: transparent;
+      color: var(--text);
+      font-size: 14px;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.12s, opacity 0.12s;
+      white-space: nowrap;
+    }
+
+    button:hover { background: var(--bg); }
+    button:active { transform: scale(0.98); }
+
+    .btn-primary {
+      flex: 1;
+      justify-content: center;
+      background: var(--text);
+      color: var(--surface);
+      border-color: transparent;
+      font-weight: 500;
+    }
+
+    .btn-primary:hover { opacity: 0.84; background: var(--text); }
+
+    /* ── Footer ── */
+    footer {
+      margin-top: 32px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--hint);
+      line-height: 1.7;
+    }
+
+    /* ── Utilities ── */
+    .hidden { display: none; }
+
+    /* ── Icon SVGs (inline) ── */
+    .icon { display: block; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="char-hero">
+      <div class="char-group">
+        <span class="char-sym">⋯</span>
+        <span class="char-label">U+22EF</span>
+      </div>
+      <span class="char-arrow">→</span>
+      <div class="char-group">
+        <span class="char-sym">…</span>
+        <span class="char-label">U+2026</span>
+      </div>
+    </div>
+    <h1>EPUB 省略號替換工具</h1>
+    <p class="subtitle">將 XHTML 中的 ⋯（Midline Ellipsis）批次替換為 …（Horizontal Ellipsis）</p>
+  </header>
+
+  <!-- Upload state -->
+  <div id="s-upload" class="card">
+    <div class="drop-zone" id="drop-zone" role="button" tabindex="0" aria-label="選擇或拖放 EPUB 檔案">
+      <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+        <line x1="12" y1="10" x2="12" y2="16"/>
+        <polyline points="9 13 12 10 15 13"/>
+      </svg>
+      <p class="drop-title">拖放 EPUB 至此，或點擊選擇</p>
+      <p class="drop-hint">
+        支援 .epub 格式
+        <span>所有處理於本機完成，檔案不會上傳至任何伺服器</span>
+      </p>
+    </div>
+    <div class="err-bar" id="err-bar" role="alert"></div>
+    <input type="file" id="file-input" accept=".epub" aria-hidden="true">
+  </div>
+
+  <!-- Processing state -->
+  <div id="s-process" class="card hidden" aria-live="polite">
+    <div class="loading">
+      <div class="spinner" aria-hidden="true"></div>
+      <p>正在解析 EPUB 並替換字元，請稍候…</p>
+    </div>
+  </div>
+
+  <!-- Results state -->
+  <div id="s-result" class="card hidden">
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-val" id="n-modified">0</div>
+        <div class="stat-lbl">修改檔案數</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val" id="n-replaced">0</div>
+        <div class="stat-lbl">替換字元數</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val" id="n-scanned">0</div>
+        <div class="stat-lbl">掃描檔案數</div>
+      </div>
+    </div>
+    <div class="file-list" id="file-list" role="list"></div>
+    <div class="actions">
+      <button class="btn-primary" id="btn-download">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        下載修改後的 EPUB
+      </button>
+      <button id="btn-reset">重新選擇</button>
+    </div>
+  </div>
+
+  <footer>
+    <p>字元替換：⋯ U+22EF → … U+2026 &nbsp;·&nbsp; 使用 JSZip 3.10 於瀏覽器本機處理</p>
+    <p style="margin-top:2px">支援 EPUB 2 / EPUB 3 &nbsp;·&nbsp; 處理範圍：.xhtml、.html、.htm</p>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const SRC  = '\u22EF'; // ⋯ Midline Horizontal Ellipsis
+  const DST  = '\u2026'; // … Horizontal Ellipsis
+  const EXTS = ['.xhtml', '.html', '.htm'];
+
+  let resultBlob = null;
+  let origFilename = '';
+
+  /* ── Section switcher ── */
+  const SECTIONS = ['s-upload', 's-process', 's-result'];
+  function show(id) {
+    SECTIONS.forEach(s => {
+      document.getElementById(s).classList.toggle('hidden', s !== id);
+    });
+  }
+
+  /* ── Error bar ── */
+  function showErr(msg) {
+    const el = document.getElementById('err-bar');
+    el.textContent = msg;
+    el.style.display = '';
+  }
+  function hideErr() {
+    document.getElementById('err-bar').style.display = 'none';
+  }
+
+  /* ── Drop zone wiring ── */
+  const dropZone = document.getElementById('drop-zone');
+  const fileInput = document.getElementById('file-input');
+
+  dropZone.addEventListener('click', () => fileInput.click());
+  dropZone.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+  });
+  dropZone.addEventListener('dragover', e => {
+    e.preventDefault();
+    dropZone.classList.add('over');
+  });
+  dropZone.addEventListener('dragleave', e => {
+    if (!dropZone.contains(e.relatedTarget)) dropZone.classList.remove('over');
+  });
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('over');
+    const f = e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+  fileInput.addEventListener('change', e => {
+    if (e.target.files[0]) handleFile(e.target.files[0]);
+  });
+
+  /* ── Main flow ── */
+  async function handleFile(file) {
+    hideErr();
+    if (!file.name.toLowerCase().endsWith('.epub')) {
+      showErr('請選擇 .epub 格式的檔案');
+      return;
+    }
+    origFilename = file.name;
+    show('s-process');
+    try {
+      const result = await processEPUB(file);
+      resultBlob = result.blob;
+      renderResults(result);
+      show('s-result');
+    } catch (err) {
+      show('s-upload');
+      showErr('處理失敗：' + (err.message || '未知錯誤'));
+      console.error(err);
+    }
+  }
+
+  /* ── EPUB processing ── */
+  async function processEPUB(file) {
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+
+    /* collect XHTML file paths */
+    const paths = [];
+    zip.forEach((relativePath, entry) => {
+      if (!entry.dir && EXTS.some(ext => relativePath.toLowerCase().endsWith(ext))) {
+        paths.push(relativePath);
+      }
+    });
+
+    /* replace characters */
+    let totalReplaced = 0;
+    const fileResults = [];
+
+    for (const path of paths) {
+      const text = await zip.files[path].async('string');
+      const count = text.split(SRC).length - 1;
+      if (count > 0) {
+        zip.file(path, text.split(SRC).join(DST));
+      }
+      fileResults.push({ path, count });
+      totalReplaced += count;
+    }
+
+    /* preserve mimetype as uncompressed (EPUB spec requirement) */
+    if (zip.files['mimetype']) {
+      const mt = await zip.files['mimetype'].async('string');
+      zip.file('mimetype', mt.trim(), { compression: 'STORE' });
+    }
+
+    /* repack */
+    const blob = await zip.generateAsync({
+      type: 'blob',
+      mimeType: 'application/epub+zip',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 }
+    });
+
+    return { blob, fileResults, totalReplaced, totalFiles: paths.length };
+  }
+
+  /* ── Render results ── */
+  function escHtml(s) {
+    return s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderResults({ fileResults, totalReplaced, totalFiles }) {
+    const modified = fileResults.filter(r => r.count > 0);
+
+    document.getElementById('n-modified').textContent = modified.length;
+    document.getElementById('n-replaced').textContent = totalReplaced.toLocaleString();
+    document.getElementById('n-scanned').textContent  = totalFiles;
+
+    const listEl = document.getElementById('file-list');
+
+    if (totalReplaced === 0) {
+      listEl.innerHTML = '<div class="empty-msg">所有 XHTML 檔案中均未找到「⋯」字元</div>';
+    } else {
+      listEl.innerHTML = modified
+        .sort((a, b) => b.count - a.count)
+        .map(r => `
+          <div class="file-row" role="listitem">
+            <span class="file-path" title="${escHtml(r.path)}">${escHtml(r.path)}</span>
+            <span class="file-count">替換 ${r.count} 次</span>
+          </div>
+        `).join('');
+    }
+  }
+
+  /* ── Download ── */
+  document.getElementById('btn-download').addEventListener('click', () => {
+    if (!resultBlob) return;
+    const url = URL.createObjectURL(resultBlob);
+    const a   = document.createElement('a');
+    a.href     = url;
+    a.download = origFilename.replace(/\.epub$/i, '') + '_fixed.epub';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  });
+
+  /* ── Reset ── */
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    resultBlob = null;
+    fileInput.value = '';
+    hideErr();
+    show('s-upload');
+  });
+
+})();
+</script>
+</body>
+</html>
